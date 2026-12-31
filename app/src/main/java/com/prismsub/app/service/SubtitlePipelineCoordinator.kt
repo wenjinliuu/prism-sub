@@ -25,7 +25,7 @@ class SubtitlePipelineCoordinator {
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
 
-    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     fun publishCue(cue: SubtitleCue, commitToHistory: Boolean = false) {
         _currentCue.value = cue
@@ -42,7 +42,42 @@ class SubtitlePipelineCoordinator {
 
     fun log(msg: String) {
         val line = "[${timeFmt.format(Date())}] $msg"
-        _logs.update { prev -> (listOf(line) + prev).take(80) }
+        _logs.update { prev -> (listOf(line) + prev).take(400) }
+    }
+
+    fun clearLogs() {
+        _logs.value = emptyList()
+    }
+
+    fun buildDiagnosticReport(
+        deviceInfo: String,
+        settingsSummary: String,
+    ): String {
+        val t = _telemetry.value
+        val orderedLogs = _logs.value.asReversed()
+        return buildString {
+            appendLine("=== PrismSub Diagnostic Report ===")
+            appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
+            appendLine("Device: $deviceInfo")
+            appendLine("Settings: $settingsSummary")
+            appendLine(
+                "Telemetry: state=${t.runState} asr=${t.activeAsrName} mt=${t.activeMtName} " +
+                    "appPss=${t.appPssMb}MB availRam=${t.deviceAvailRamMb}/${t.deviceTotalRamMb}MB " +
+                    "lastAsr=${t.asrMs}ms lastMt=${t.mtMs}ms tps=${String.format(Locale.US, "%.1f", t.tokensPerSec)} " +
+                    "dropped=${t.droppedQueueCount}"
+            )
+            appendLine()
+            appendLine("--- Recent Logs (${orderedLogs.size} lines, oldest -> newest) ---")
+            orderedLogs.forEach { appendLine(it) }
+            if (_history.value.isNotEmpty()) {
+                appendLine()
+                appendLine("--- Recent Subtitles ---")
+                _history.value.take(15).asReversed().forEach { cue ->
+                    appendLine("SRC: ${cue.sourceText}")
+                    appendLine("DST: ${cue.translatedText}")
+                }
+            }
+        }
     }
 
     fun resetToIdle(message: String = "待机中") {

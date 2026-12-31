@@ -140,12 +140,12 @@ data class OverlayStyleConfig(
 
 data class EngineTuningConfig(
     val vadEngine: VadEngineType = VadEngineType.SILERO,
-    val vadThreshold: Float = 0.55f,
-    val minSilenceSec: Float = 0.45f,
-    val maxSpeechSec: Float = 6.5f,
-    val llamaThreads: Int = 6,
-    val llamaContextSize: Int = 1536,
-    val contextHistoryTurns: Int = 3,
+    val vadThreshold: Float = 0.52f,
+    val minSilenceSec: Float = 0.32f,
+    val maxSpeechSec: Float = 4.0f,
+    val llamaThreads: Int = 4,
+    val llamaContextSize: Int = 1280,
+    val contextHistoryTurns: Int = 2,
     val asrThreads: Int = 4,
 )
 

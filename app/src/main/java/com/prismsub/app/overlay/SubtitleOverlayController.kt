@@ -1,11 +1,15 @@
 package com.prismsub.app.overlay
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
@@ -28,7 +32,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
@@ -55,6 +61,88 @@ private class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, Saved
     }
 }
 
+/**
+ * Native FrameLayout wrapper that intercepts drag gestures using screen-absolute
+ * [MotionEvent.getRawX] / [MotionEvent.getRawY] anchored to the initial window origin.
+ *
+ * This completely eliminates the WindowManager/SurfaceFlinger async frame-lag oscillation
+ * and avoids triggering Compose recompositions on every 120Hz touch move frame.
+ */
+@SuppressLint("ViewConstructor")
+private class OverlayDragContainer(
+    context: Context,
+    private val isLocked: () -> Boolean,
+    private val getWindowOrigin: () -> Pair<Int, Int>,
+    private val onDragStart: () -> Unit,
+    private val onDragTo: (targetX: Int, targetY: Int) -> Unit,
+    private val onDragEnd: () -> Unit,
+) : FrameLayout(context) {
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat().coerceAtLeast(14f)
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var startWinX = 0
+    private var startWinY = 0
+    private var dragging = false
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (isLocked()) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downRawX = ev.rawX
+                downRawY = ev.rawY
+                val (wx, wy) = getWindowOrigin()
+                startWinX = wx
+                startWinY = wy
+                dragging = false
+                return false
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
+                if (!dragging && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                    dragging = true
+                    onDragStart()
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (dragging) {
+                    dragging = false
+                    onDragEnd()
+                }
+            }
+        }
+        return dragging
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (isLocked()) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                if (dragging) {
+                    val targetX = startWinX + (ev.rawX - downRawX).roundToInt()
+                    val targetY = startWinY + (ev.rawY - downRawY).roundToInt()
+                    onDragTo(targetX, targetY)
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (dragging) {
+                    dragging = false
+                    onDragEnd()
+                    return true
+                }
+            }
+        }
+        return super.onTouchEvent(ev)
+    }
+}
+
 class SubtitleOverlayController(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
@@ -65,23 +153,25 @@ class SubtitleOverlayController(
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private var overlayView: ComposeView? = null
+    private var rootContainer: OverlayDragContainer? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var styleWatchJob: Job? = null
     private var latestStyle = OverlayStyleConfig()
+    private val isDraggingFlow = MutableStateFlow(false)
 
-    fun show() {
-        if (overlayView != null) return
+    fun show(initialStyle: OverlayStyleConfig = latestStyle) {
+        if (rootContainer != null) return
         if (!Settings.canDrawOverlays(context)) {
             coordinator.log("缺少悬浮窗权限，请在主界面开启后重试")
             return
         }
 
+        latestStyle = initialStyle
         val (screenW, screenH) = screenDimensions()
         val widthPx = (screenW * latestStyle.widthFraction).roundToInt().coerceAtLeast(320)
-        val startX = ((screenW - widthPx) * latestStyle.posXFraction).roundToInt()
-        val startY = (screenH * latestStyle.posYFraction).roundToInt().coerceIn(48, screenH - 120)
+        val startX = ((screenW - widthPx) * latestStyle.posXFraction).roundToInt().coerceIn(0, (screenW - widthPx).coerceAtLeast(0))
+        val startY = (screenH * latestStyle.posYFraction).roundToInt().coerceIn(48, (screenH - 120).coerceAtLeast(48))
 
         val params = WindowManager.LayoutParams(
             widthPx,
@@ -101,20 +191,22 @@ class SubtitleOverlayController(
             lifecycleOwner = it
         }
 
-        val view = ComposeView(context).apply {
+        val composeView = ComposeView(context).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
-                val settings by settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+                val settings by settingsRepository.settingsFlow.collectAsState(initial = AppSettings(overlay = initialStyle))
                 val cue by coordinator.currentCue.collectAsState()
                 val telemetry by coordinator.telemetry.collectAsState()
+                val isDragging by isDraggingFlow.collectAsState()
 
                 SubtitleHudView(
                     cue = cue,
                     telemetry = telemetry,
                     sourceLanguage = settings.sourceLanguage,
                     style = settings.overlay,
+                    isDraggingExternal = isDragging,
                     onSelectLanguage = { lang ->
                         scope.launch { settingsRepository.setSourceLanguage(lang) }
                     },
@@ -140,19 +232,43 @@ class SubtitleOverlayController(
                         }
                     },
                     onCloseOverlay = onStopService,
-                    onDragDelta = { dx, dy ->
-                        moveBy(dx, dy)
-                    },
-                    onDragEnd = {
-                        persistCurrentPosition()
-                    },
                 )
             }
         }
 
+        val container = OverlayDragContainer(
+            context = context,
+            isLocked = { latestStyle.locked },
+            getWindowOrigin = {
+                val p = layoutParams
+                (p?.x ?: 0) to (p?.y ?: 0)
+            },
+            onDragStart = {
+                isDraggingFlow.value = true
+            },
+            onDragTo = { targetX, targetY ->
+                moveTo(targetX, targetY)
+            },
+            onDragEnd = {
+                isDraggingFlow.value = false
+                persistCurrentPosition()
+            },
+        ).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            addView(
+                composeView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+
         runCatching {
-            windowManager.addView(view, params)
-            overlayView = view
+            windowManager.addView(container, params)
+            rootContainer = container
         }.onFailure { err ->
             coordinator.log("挂载悬浮窗失败：${err.message}")
             owner.onDestroy()
@@ -174,18 +290,20 @@ class SubtitleOverlayController(
     fun hide() {
         styleWatchJob?.cancel()
         styleWatchJob = null
-        overlayView?.let { v ->
+        isDraggingFlow.value = false
+        rootContainer?.let { v ->
             runCatching { windowManager.removeView(v) }
         }
-        overlayView = null
+        rootContainer = null
         lifecycleOwner?.onDestroy()
         lifecycleOwner = null
         layoutParams = null
     }
 
     private fun applyWindowStyleUpdates(prev: OverlayStyleConfig, next: OverlayStyleConfig) {
-        val view = overlayView ?: return
+        val view = rootContainer ?: return
         val params = layoutParams ?: return
+        if (isDraggingFlow.value) return
         var dirty = false
 
         if (prev.locked != next.locked) {
@@ -196,7 +314,7 @@ class SubtitleOverlayController(
             val (screenW, _) = screenDimensions()
             val newW = (screenW * next.widthFraction).roundToInt().coerceAtLeast(320)
             params.width = newW
-            params.x = ((screenW - newW) * next.posXFraction).roundToInt().coerceAtLeast(0)
+            params.x = ((screenW - newW) * next.posXFraction).roundToInt().coerceIn(0, (screenW - newW).coerceAtLeast(0))
             dirty = true
         }
         if (dirty) {
@@ -204,14 +322,17 @@ class SubtitleOverlayController(
         }
     }
 
-    private fun moveBy(dx: Float, dy: Float) {
-        val view = overlayView ?: return
+    private fun moveTo(targetX: Int, targetY: Int) {
+        val view = rootContainer ?: return
         val params = layoutParams ?: return
         val (screenW, screenH) = screenDimensions()
         val maxX = (screenW - params.width).coerceAtLeast(0)
         val maxY = (screenH - view.height.coerceAtLeast(80)).coerceAtLeast(0)
-        params.x = (params.x + dx.roundToInt()).coerceIn(0, maxX)
-        params.y = (params.y + dy.roundToInt()).coerceIn(0, maxY)
+        val clampedX = targetX.coerceIn(0, maxX)
+        val clampedY = targetY.coerceIn(0, maxY)
+        if (clampedX == params.x && clampedY == params.y) return
+        params.x = clampedX
+        params.y = clampedY
         runCatching { windowManager.updateViewLayout(view, params) }
     }
 

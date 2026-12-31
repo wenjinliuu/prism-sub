@@ -82,12 +82,12 @@ class SettingsRepository(private val context: Context) {
             ),
             tuning = EngineTuningConfig(
                 vadEngine = VadEngineType.fromId(p[Keys.VAD_ENGINE]),
-                vadThreshold = p[Keys.VAD_THRESHOLD] ?: 0.55f,
-                minSilenceSec = p[Keys.MIN_SILENCE] ?: 0.45f,
-                maxSpeechSec = p[Keys.MAX_SPEECH] ?: 6.5f,
-                llamaThreads = p[Keys.LLAMA_THREADS] ?: 6,
-                llamaContextSize = p[Keys.LLAMA_CTX] ?: 1536,
-                contextHistoryTurns = p[Keys.CONTEXT_TURNS] ?: 3,
+                vadThreshold = p[Keys.VAD_THRESHOLD] ?: 0.52f,
+                minSilenceSec = p[Keys.MIN_SILENCE] ?: 0.32f,
+                maxSpeechSec = p[Keys.MAX_SPEECH] ?: 4.0f,
+                llamaThreads = p[Keys.LLAMA_THREADS] ?: 4,
+                llamaContextSize = p[Keys.LLAMA_CTX] ?: 1280,
+                contextHistoryTurns = p[Keys.CONTEXT_TURNS] ?: 2,
                 asrThreads = p[Keys.ASR_THREADS] ?: 4,
             ),
         )
@@ -140,19 +140,19 @@ class SettingsRepository(private val context: Context) {
         context.prismDataStore.edit { p ->
             val current = EngineTuningConfig(
                 vadEngine = VadEngineType.fromId(p[Keys.VAD_ENGINE]),
-                vadThreshold = p[Keys.VAD_THRESHOLD] ?: 0.55f,
-                minSilenceSec = p[Keys.MIN_SILENCE] ?: 0.45f,
-                maxSpeechSec = p[Keys.MAX_SPEECH] ?: 6.5f,
-                llamaThreads = p[Keys.LLAMA_THREADS] ?: 6,
-                llamaContextSize = p[Keys.LLAMA_CTX] ?: 1536,
-                contextHistoryTurns = p[Keys.CONTEXT_TURNS] ?: 3,
+                vadThreshold = p[Keys.VAD_THRESHOLD] ?: 0.52f,
+                minSilenceSec = p[Keys.MIN_SILENCE] ?: 0.32f,
+                maxSpeechSec = p[Keys.MAX_SPEECH] ?: 4.0f,
+                llamaThreads = p[Keys.LLAMA_THREADS] ?: 4,
+                llamaContextSize = p[Keys.LLAMA_CTX] ?: 1280,
+                contextHistoryTurns = p[Keys.CONTEXT_TURNS] ?: 2,
                 asrThreads = p[Keys.ASR_THREADS] ?: 4,
             )
             val next = transform(current)
             p[Keys.VAD_ENGINE] = next.vadEngine.id
             p[Keys.VAD_THRESHOLD] = next.vadThreshold.coerceIn(0.25f, 0.85f)
-            p[Keys.MIN_SILENCE] = next.minSilenceSec.coerceIn(0.20f, 1.20f)
-            p[Keys.MAX_SPEECH] = next.maxSpeechSec.coerceIn(3.0f, 12.0f)
+            p[Keys.MIN_SILENCE] = next.minSilenceSec.coerceIn(0.18f, 1.00f)
+            p[Keys.MAX_SPEECH] = next.maxSpeechSec.coerceIn(2.0f, 10.0f)
             p[Keys.LLAMA_THREADS] = next.llamaThreads.coerceIn(2, 8)
             p[Keys.LLAMA_CTX] = next.llamaContextSize.coerceIn(768, 4096)
             p[Keys.CONTEXT_TURNS] = next.contextHistoryTurns.coerceIn(0, 5)

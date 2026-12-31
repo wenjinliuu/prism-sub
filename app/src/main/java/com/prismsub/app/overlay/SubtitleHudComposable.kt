@@ -1,6 +1,5 @@
 package com.prismsub.app.overlay
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,11 +8,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +55,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,9 +73,10 @@ import kotlinx.coroutines.delay
  *
  * - Idle state (Pure Subtitle): borderless, chrome-free subtitles floating over the video with
  *   cinema shadow and optional whisper-light backdrop.
- * - Active state (Tapped): deepens smoothly into a translucent dark glass capsule, reveals inline
- *   language switcher, bilingual toggle, font sizing, pause, telemetry, lock, and drag repositioning.
- * - Automatically fades back to Pure Subtitle after [style.autoFadeSeconds] of inactivity.
+ * - Active state (Tapped or Dragging): deepens smoothly into a translucent dark glass capsule,
+ *   reveals inline language switcher, bilingual toggle, font sizing, pause, telemetry, and lock.
+ * - Dragging is handled natively at 120Hz by [OverlayDragContainer] using raw screen coordinates
+ *   so there is zero WindowManager feedback jitter and zero recomposition while moving.
  */
 @Composable
 fun SubtitleHudView(
@@ -89,6 +86,7 @@ fun SubtitleHudView(
     style: OverlayStyleConfig,
     modifier: Modifier = Modifier,
     isPreviewMode: Boolean = false,
+    isDraggingExternal: Boolean = false,
     onSelectLanguage: (SourceLanguage) -> Unit,
     onToggleBilingual: () -> Unit,
     onAdjustFontSize: (Float) -> Unit,
@@ -96,22 +94,29 @@ fun SubtitleHudView(
     onTogglePause: () -> Unit,
     onLockOverlay: () -> Unit,
     onCloseOverlay: () -> Unit,
-    onDragDelta: (Float, Float) -> Unit = { _, _ -> },
-    onDragEnd: () -> Unit = {},
 ) {
     var hudActive by remember { mutableStateOf(false) }
     var langExpanded by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
-    val hostView = LocalView.current
 
     fun touchHud() {
         hudActive = true
         interactionNonce++
     }
 
-    // Auto-fade back to pure subtitle mode after idle timeout
-    LaunchedEffect(hudActive, interactionNonce, style.autoFadeSeconds) {
-        if (hudActive) {
+    // Wake HUD gently on drag start, keep it alive during drag, and reset countdown on drag end
+    LaunchedEffect(isDraggingExternal) {
+        if (isDraggingExternal) {
+            hudActive = true
+            langExpanded = false
+        } else if (hudActive) {
+            interactionNonce++
+        }
+    }
+
+    // Auto-fade back to pure subtitle mode after idle timeout (paused while dragging)
+    LaunchedEffect(hudActive, interactionNonce, isDraggingExternal, style.autoFadeSeconds) {
+        if (hudActive && !isDraggingExternal) {
             delay((style.autoFadeSeconds * 1000f).toLong().coerceAtLeast(1500L))
             langExpanded = false
             hudActive = false
@@ -120,12 +125,12 @@ fun SubtitleHudView(
 
     val backdropAlpha by animateFloatAsState(
         targetValue = if (hudActive) style.activeBackdropAlpha else style.pureBackdropAlpha,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "hudBackdropAlpha",
     )
     val borderAlpha by animateFloatAsState(
         targetValue = if (hudActive) 0.18f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "hudBorderAlpha",
     )
 
@@ -177,40 +182,6 @@ fun SubtitleHudView(
                     )
                 }
             }
-            .pointerInput(style.locked, isPreviewMode) {
-                if (!style.locked && !isPreviewMode) {
-                    val screenLoc = IntArray(2)
-                    var lastRawX = 0f
-                    var lastRawY = 0f
-                    detectDragGestures(
-                        onDragStart = { startOffset ->
-                            hostView.getLocationOnScreen(screenLoc)
-                            lastRawX = screenLoc[0] + startOffset.x
-                            lastRawY = screenLoc[1] + startOffset.y
-                            touchHud()
-                        },
-                        onDragEnd = {
-                            interactionNonce++
-                            onDragEnd()
-                        },
-                        onDragCancel = { onDragEnd() },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            hostView.getLocationOnScreen(screenLoc)
-                            val curRawX = screenLoc[0] + change.position.x
-                            val curRawY = screenLoc[1] + change.position.y
-                            val dx = curRawX - lastRawX
-                            val dy = curRawY - lastRawY
-                            lastRawX = curRawX
-                            lastRawY = curRawY
-                            interactionNonce++
-                            if (dx != 0f || dy != 0f) {
-                                onDragDelta(dx, dy)
-                            }
-                        },
-                    )
-                }
-            }
             .padding(
                 horizontal = if (hudActive) 16.dp else 14.dp,
                 vertical = if (hudActive) 12.dp else 8.dp,
@@ -220,11 +191,11 @@ fun SubtitleHudView(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Interactive control bar (only visible when user taps the subtitle)
+            // Interactive control bar (only visible when user taps or drags the subtitle)
             AnimatedVisibility(
                 visible = hudActive,
-                enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(160)) + shrinkVertically(tween(200, easing = FastOutSlowInEasing)),
+                enter = fadeIn(tween(170)) + expandVertically(tween(200, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(180, easing = FastOutSlowInEasing)),
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -235,7 +206,6 @@ fun SubtitleHudView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // Left: drag cue + quick language switcher pill
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -267,7 +237,6 @@ fun SubtitleHudView(
                             )
                         }
 
-                        // Right: font, telemetry, pause, lock, close
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -329,11 +298,10 @@ fun SubtitleHudView(
                         }
                     }
 
-                    // Inline Language Quick-Picker Strip
                     AnimatedVisibility(
                         visible = langExpanded,
-                        enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                        exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
+                        enter = fadeIn(tween(140)) + expandVertically(tween(160)),
+                        exit = fadeOut(tween(110)) + shrinkVertically(tween(140)),
                     ) {
                         Row(
                             modifier = Modifier
@@ -371,7 +339,6 @@ fun SubtitleHudView(
                         }
                     }
 
-                    // Subtle telemetry bar inside HUD when active (or optionally pinned)
                     if (style.showTelemetryChip) {
                         Spacer(Modifier.height(7.dp))
                         TelemetryStrip(telemetry = telemetry)
@@ -381,14 +348,14 @@ fun SubtitleHudView(
                 }
             }
 
-            // Subtitle Text Body (Always visible — Pure Subtitle Mode shows ONLY this!)
+            // Subtitle Text Body — rendered directly without per-token AnimatedContent to avoid streaming flicker
             val hasText = cue.translatedText.isNotBlank() || cue.sourceText.isNotBlank()
             if (!hasText) {
                 val hint = when {
                     telemetry.silentWarning -> "未检测到系统声音 · 请确认视频未静音或未开启 DRM 保护"
                     telemetry.runState == ServiceRunState.PAUSED -> "字幕已暂停 · 轻触恢复"
                     telemetry.runState == ServiceRunState.LOADING_MODELS -> telemetry.statusDetail
-                    else -> "棱镜字幕监听中 · 轻触此处可切换语言或调整样式"
+                    else -> "棱镜字幕监听中 · 轻触可切换语言或拖动位置"
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -419,7 +386,6 @@ fun SubtitleHudView(
                     )
                 }
             } else {
-                // Optional top original line
                 if (style.showBilingual && cue.sourceText.isNotBlank() && cue.sourceText != cue.translatedText) {
                     Text(
                         text = cue.sourceText,
@@ -437,33 +403,24 @@ fun SubtitleHudView(
                     Spacer(Modifier.height(4.dp))
                 }
 
-                // Primary translated Chinese subtitle line
                 val displayMain = cue.translatedText.ifBlank { cue.sourceText }
-                AnimatedContent(
-                    targetState = displayMain,
-                    transitionSpec = {
-                        fadeIn(tween(150)) togetherWith fadeOut(tween(110))
-                    },
-                    label = "subtitleMainCrossfade",
-                ) { mainLine ->
-                    Text(
-                        text = mainLine,
-                        style = TextStyle(
-                            color = if (cue.isTranslating && cue.translatedText.isBlank()) {
-                                Color.White.copy(alpha = 0.72f)
-                            } else {
-                                Color.White
-                            },
-                            fontSize = style.fontSizeSp.sp,
-                            lineHeight = (style.fontSizeSp * 1.32f).sp,
-                            fontWeight = FontWeight.SemiBold,
-                            shadow = cinemaShadow,
-                        ),
-                        textAlign = TextAlign.Center,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = displayMain,
+                    style = TextStyle(
+                        color = if (cue.isTranslating && cue.translatedText.isBlank()) {
+                            Color.White.copy(alpha = 0.72f)
+                        } else {
+                            Color.White
+                        },
+                        fontSize = style.fontSizeSp.sp,
+                        lineHeight = (style.fontSizeSp * 1.32f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        shadow = cinemaShadow,
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -498,7 +455,7 @@ private fun TelemetryStrip(telemetry: PipelineTelemetry) {
                 ),
         )
         Text(
-            text = "内存 $ramGb  ·  $tps  ·  延迟 $latency",
+            text = "内存 $ramGb  ·  $tps  ·  耗时 $latency",
             color = Color.White.copy(alpha = 0.72f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,

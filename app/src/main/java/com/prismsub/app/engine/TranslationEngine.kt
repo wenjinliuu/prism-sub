@@ -59,15 +59,21 @@ class TranslationEngine(private val nativeLibDir: String) {
 
         val ctxSlice = if (historyTurns > 0) history.takeLast(historyTurns) else emptyList()
         val (sysPrompt, usrPrompt, params) = buildPrompt(spec.family, cleanedInput, sourceLang, targetLang, ctxSlice)
+        val adaptiveMaxTokens = (cleanedInput.length * 3).coerceIn(48, params.maxTokens)
 
         val streamBuf = StringBuilder()
+        var lastEmitMs = 0L
         val callback = if (onPartial != null) {
             object : LlamaTokenCallback {
                 override fun onToken(token: String) {
                     streamBuf.append(token)
-                    val preview = cleanSubtitleOutput(streamBuf.toString())
-                    if (preview.isNotEmpty() && !looksLikeRepetitionCollapse(cleanedInput, preview)) {
-                        onPartial(preview)
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitMs >= 90L) {
+                        lastEmitMs = now
+                        val preview = cleanSubtitleOutput(streamBuf.toString())
+                        if (preview.isNotEmpty() && !looksLikeRepetitionCollapse(cleanedInput, preview)) {
+                            onPartial(preview)
+                        }
                     }
                 }
             }
@@ -78,7 +84,7 @@ class TranslationEngine(private val nativeLibDir: String) {
         val result = LlamaBridge.translate(
             systemPrompt = sysPrompt,
             userPrompt = usrPrompt,
-            maxTokens = params.maxTokens,
+            maxTokens = adaptiveMaxTokens,
             temperature = params.temperature,
             topP = params.topP,
             topK = params.topK,
@@ -122,9 +128,8 @@ class TranslationEngine(private val nativeLibDir: String) {
     ): Triple<String, String, SamplingConfig> {
         val ctxTextZh = if (ctx.isNotEmpty()) {
             buildString {
-                append("前文参考（仅用于保持人称与语境连贯，不要重复输出）：\n")
-                ctx.forEach { (s, t) -> append("- ").append(s).append(" => ").append(t).append('\n') }
-                append('\n')
+                append("前文（仅参考勿复述）：\n")
+                ctx.forEach { (s, t) -> append(s).append(" -> ").append(t).append('\n') }
             }
         } else {
             ""
@@ -132,42 +137,41 @@ class TranslationEngine(private val nativeLibDir: String) {
 
         return when (family) {
             MtPromptFamily.HY_MT3 -> {
-                val langHint = if (sourceLang == SourceLanguage.AUTO) "" else "${sourceLang.promptNameZh}口语"
+                val langHint = if (sourceLang == SourceLanguage.AUTO) "" else sourceLang.promptNameZh
                 val userPrompt = if (targetLang == TargetLanguage.ZH_CN) {
-                    "${ctxTextZh}将以下${langHint}台词自然口语化地翻译为简体中文，只输出译文，不要额外解释：\n\n$sourceText"
+                    "${ctxTextZh}将以下${langHint}台词译为自然口语简体中文，仅输出译文：\n$sourceText"
                 } else {
-                    "Translate the following spoken subtitle line into natural ${targetLang.promptNameEn}. Output only the translation without explanation:\n\n$sourceText"
+                    "Translate into natural ${targetLang.promptNameEn}, output only the translation:\n$sourceText"
                 }
-                Triple("", userPrompt, SamplingConfig(160, 0.35f, 0.60f, 20, 1.06f))
+                Triple("", userPrompt, SamplingConfig(128, 0.35f, 0.60f, 20, 1.06f))
             }
 
             MtPromptFamily.GALTRANSL -> {
-                val sys = "你是一个专业的日语影视与轻小说字幕翻译模型，请将日文对白直白、自然、口语化地翻译为简体中文，不要省略、不加解释。"
+                val sys = "将日文影视对白直白自然地翻译为简体中文，仅输出译文。"
                 val hist = if (ctx.isNotEmpty()) {
-                    "前文语境参考：\n" + ctx.joinToString("\n") { (s, t) -> "$s -> $t" } + "\n\n"
+                    "前文：\n" + ctx.joinToString("\n") { (s, t) -> "$s -> $t" } + "\n"
                 } else {
                     ""
                 }
-                val user = "${hist}将下面的日文台词翻译成简体中文：\n$sourceText"
-                Triple(sys, user, SamplingConfig(160, 0.25f, 0.80f, 40, 1.08f))
+                val user = "${hist}翻译：\n$sourceText"
+                Triple(sys, user, SamplingConfig(128, 0.25f, 0.80f, 40, 1.08f))
             }
 
             MtPromptFamily.TRANSLATE_GEMMA -> {
-                val srcName = if (sourceLang == SourceLanguage.AUTO) "the detected language" else sourceLang.promptNameEn
+                val srcName = if (sourceLang == SourceLanguage.AUTO) "source" else sourceLang.promptNameEn
                 val hist = if (ctx.isNotEmpty()) {
-                    "Previous context (for reference only, do not translate again):\n" +
-                        ctx.joinToString("\n") { (s, t) -> "$s => $t" } + "\n\n"
+                    "Context:\n" + ctx.joinToString("\n") { (s, t) -> "$s => $t" } + "\n"
                 } else {
                     ""
                 }
-                val user = "${hist}Translate the following subtitle from $srcName into natural, concise ${targetLang.promptNameEn}. Output only the translation:\n\n$sourceText"
-                Triple("", user, SamplingConfig(160, 0.20f, 0.85f, 30, 1.05f))
+                val user = "${hist}Translate ($srcName -> ${targetLang.promptNameEn}), output only translation:\n$sourceText"
+                Triple("", user, SamplingConfig(128, 0.20f, 0.85f, 30, 1.05f))
             }
 
             MtPromptFamily.GENERIC -> {
-                val sys = "你是实时视频字幕翻译引擎，将输入语音转写准确翻译为自然口语化的${targetLang.promptNameZh}，仅输出最终译文，不要解释或加引号。"
+                val sys = "将字幕准确译为自然${targetLang.promptNameZh}，仅输出译文。"
                 val user = "${ctxTextZh}$sourceText"
-                Triple(sys, user, SamplingConfig(160, 0.30f, 0.70f, 30, 1.06f))
+                Triple(sys, user, SamplingConfig(128, 0.30f, 0.70f, 30, 1.06f))
             }
         }
     }

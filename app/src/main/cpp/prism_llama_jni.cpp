@@ -365,5 +365,13 @@ Java_com_prismsub_app_engine_LlamaBridge_nativeUnload(JNIEnv * /*env*/, jobject 
 extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_prismsub_app_engine_LlamaBridge_nativeSystemInfo(JNIEnv *env, jobject /*thiz*/) {
-    return env->NewStringUTF(llama_print_system_info());
+    std::ostringstream oss;
+    oss << "backends=[";
+    const size_t n_reg = ggml_backend_reg_count();
+    for (size_t i = 0; i < n_reg; ++i) {
+        if (i > 0) oss << ",";
+        oss << ggml_backend_reg_name(ggml_backend_reg_get(i));
+    }
+    oss << "] | " << llama_print_system_info();
+    return env->NewStringUTF(oss.str().c_str());
 }

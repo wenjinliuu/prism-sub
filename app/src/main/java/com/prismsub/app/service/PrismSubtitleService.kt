@@ -20,6 +20,7 @@ import com.prismsub.app.PrismSubApp
 import com.prismsub.app.R
 import com.prismsub.app.engine.AsrEngine
 import com.prismsub.app.engine.AudioCaptureEngine
+import com.prismsub.app.engine.LlamaBridge
 import com.prismsub.app.engine.TranslationEngine
 import com.prismsub.app.engine.VadSegmenter
 import com.prismsub.app.model.AppSettings
@@ -40,6 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class PrismSubtitleService : LifecycleService() {
+
+    private class CapturedSpeech(val capturedAtMs: Long, val samples: FloatArray)
 
     companion object {
         const val ACTION_START = "com.prismsub.app.action.START"
@@ -192,25 +195,33 @@ class PrismSubtitleService : LifecycleService() {
                         lastError = null,
                     )
                 }
-                app.coordinator.log("加载 VAD (${settings.tuning.vadEngine.label}) 与 ASR (${asrSpec.name})…")
+                app.coordinator.log("加载 VAD (${settings.tuning.vadEngine.label}, thr=${settings.tuning.vadThreshold}, sil=${settings.tuning.minSilenceSec}s, max=${settings.tuning.maxSpeechSec}s) 与 ASR (${asrSpec.name}, t=${settings.tuning.asrThreads})…")
 
+                val tLoadAsr0 = System.currentTimeMillis()
                 val vad = VadSegmenter(assets, settings.tuning).also { vadSegmenter = it }
                 val asr = AsrEngine().apply {
                     load(asrSpec, asrDir, settings.sourceLanguage, settings.tuning.asrThreads)
                 }.also { asrEngine = it }
+                val asrLoadMs = System.currentTimeMillis() - tLoadAsr0
+                val pssAfterAsr = (Debug.getPss() / 1024L).toInt()
+                app.coordinator.log("ASR 就绪 (${asrLoadMs}ms, PSS=${pssAfterAsr}MB)")
 
                 app.coordinator.updateTelemetry {
                     it.copy(statusDetail = "正在加载翻译引擎 ${mtSpec.name}…")
                 }
                 app.coordinator.log("加载 GGUF：${mtSpec.name} (ctx=${settings.tuning.llamaContextSize}, threads=${settings.tuning.llamaThreads})")
 
+                val tLoadMt0 = System.currentTimeMillis()
                 val mt = TranslationEngine(applicationInfo.nativeLibraryDir).apply {
                     load(mtSpec, mtFile, settings.tuning.llamaContextSize, settings.tuning.llamaThreads)
                 }.also { translationEngine = it }
+                val mtLoadMs = System.currentTimeMillis() - tLoadMt0
+                val pssAfterMt = (Debug.getPss() / 1024L).toInt()
+                app.coordinator.log("MT 就绪 (${mtLoadMs}ms, PSS=${pssAfterMt}MB) | ${LlamaBridge.systemInfo()}")
 
-                // Show floating subtitle HUD on main thread
+                // Show floating subtitle HUD on main thread with persisted initial style
                 launch(Dispatchers.Main) {
-                    overlayController?.show()
+                    overlayController?.show(settings.overlay)
                 }
 
                 // Watch live settings changes (language switch, overlay tweaks)
@@ -235,61 +246,30 @@ class PrismSubtitleService : LifecycleService() {
                     )
                 }
                 updateNotification("实时字幕运行中 · ${asrSpec.name} + ${mtSpec.name}")
-                app.coordinator.log("实时字幕流水线已就绪")
+                app.coordinator.log("实时字幕流水线已就绪（单队列防积压 + 串行免抢核）")
 
-                val speechChannel = Channel<FloatArray>(capacity = 2, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-                val translateChannel = Channel<Pair<Long, String>>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+                // Latest-only channel: never pile up >1 speech segment so latency stays anchored to live audio.
+                val speechChannel = Channel<CapturedSpeech>(
+                    capacity = 1,
+                    onBufferOverflow = BufferOverflow.DROP_OLDEST,
+                )
 
-                // Stage 3: Translation worker (latest-utterance priority)
-                val mtJob = launch(Dispatchers.Default) {
-                    for ((cueId, srcText) in translateChannel) {
-                        val s = activeSettings
-                        val res = mt.translateUtterance(
-                            sourceText = srcText,
-                            sourceLang = s.sourceLanguage,
-                            targetLang = s.targetLanguage,
-                            historyTurns = s.tuning.contextHistoryTurns,
-                            onPartial = { partial ->
-                                app.coordinator.publishCue(
-                                    SubtitleCue(
-                                        id = cueId,
-                                        sourceText = srcText,
-                                        translatedText = partial,
-                                        isTranslating = true,
-                                        timestampMs = System.currentTimeMillis(),
-                                    ),
-                                    commitToHistory = false,
-                                )
-                            },
-                        )
-
-                        if (!res.cancelled) {
-                            val finalText = res.text.ifBlank { srcText }
-                            app.coordinator.publishCue(
-                                SubtitleCue(
-                                    id = cueId,
-                                    sourceText = srcText,
-                                    translatedText = finalText,
-                                    isTranslating = false,
-                                    timestampMs = System.currentTimeMillis(),
-                                ),
-                                commitToHistory = true,
-                            )
-                            app.coordinator.updateTelemetry {
-                                it.copy(
-                                    mtMs = res.promptMs + res.genMs,
-                                    tokensPerSec = res.tokensPerSec,
-                                )
-                            }
+                // Dedicated sequential inference worker: avoids ONNX Runtime vs OpenMP llama.cpp core thrashing!
+                val inferJob = launch(Dispatchers.Default) {
+                    for (item in speechChannel) {
+                        val queueWaitMs = System.currentTimeMillis() - item.capturedAtMs
+                        if (queueWaitMs > 6500L) {
+                            app.coordinator.updateTelemetry { it.copy(droppedQueueCount = it.droppedQueueCount + 1) }
+                            app.coordinator.log("跳过过期语音段 (等待=${queueWaitMs}ms)")
+                            continue
                         }
-                    }
-                }
 
-                // Stage 2: ASR worker
-                val asrJob = launch(Dispatchers.Default) {
-                    for (segment in speechChannel) {
-                        val (text, asrMs) = asr.transcribe(segment)
-                        if (text.isBlank()) continue
+                        val segSec = item.samples.size / 16000f
+                        val (text, asrMs) = asr.transcribe(item.samples)
+                        if (text.isBlank()) {
+                            app.coordinator.log(String.format("VAD=%.1fs ASR=%dms -> (静音/过滤)", segSec, asrMs))
+                            continue
+                        }
 
                         val cueId = cueIdGen.getAndIncrement()
                         app.coordinator.publishCue(
@@ -304,9 +284,64 @@ class PrismSubtitleService : LifecycleService() {
                         )
                         app.coordinator.updateTelemetry { it.copy(asrMs = asrMs) }
 
-                        val offer = translateChannel.trySend(cueId to text)
-                        if (offer.isFailure) {
-                            app.coordinator.updateTelemetry { it.copy(droppedQueueCount = it.droppedQueueCount + 1) }
+                        val s = activeSettings
+                        val res = mt.translateUtterance(
+                            sourceText = text,
+                            sourceLang = s.sourceLanguage,
+                            targetLang = s.targetLanguage,
+                            historyTurns = s.tuning.contextHistoryTurns,
+                            onPartial = { partial ->
+                                app.coordinator.publishCue(
+                                    SubtitleCue(
+                                        id = cueId,
+                                        sourceText = text,
+                                        translatedText = partial,
+                                        isTranslating = true,
+                                        timestampMs = System.currentTimeMillis(),
+                                    ),
+                                    commitToHistory = false,
+                                )
+                            },
+                        )
+
+                        if (!res.cancelled) {
+                            val finalText = res.text.ifBlank { text }
+                            val mtTotalMs = res.promptMs + res.genMs
+                            val e2eMs = System.currentTimeMillis() - item.capturedAtMs
+                            app.coordinator.publishCue(
+                                SubtitleCue(
+                                    id = cueId,
+                                    sourceText = text,
+                                    translatedText = finalText,
+                                    isTranslating = false,
+                                    timestampMs = System.currentTimeMillis(),
+                                ),
+                                commitToHistory = true,
+                            )
+                            app.coordinator.updateTelemetry {
+                                it.copy(
+                                    mtMs = mtTotalMs,
+                                    tokensPerSec = res.tokensPerSec,
+                                )
+                            }
+                            val t = app.coordinator.telemetry.value
+                            app.coordinator.log(
+                                String.format(
+                                    "句#%d | 音频=%.1fs 排队=%dms ASR=%dms MT=%dms(pp=%d+tg=%d, %dtok, %.1ft/s) 总延迟=%dms PSS=%dMB 余=%dMB",
+                                    cueId,
+                                    segSec,
+                                    queueWaitMs,
+                                    asrMs,
+                                    mtTotalMs,
+                                    res.promptMs,
+                                    res.genMs,
+                                    res.genTokens,
+                                    res.tokensPerSec,
+                                    e2eMs,
+                                    t.appPssMb,
+                                    t.deviceAvailRamMb,
+                                )
+                            )
                         }
                     }
                 }
@@ -318,7 +353,10 @@ class PrismSubtitleService : LifecycleService() {
                     var speaking = false
                     if (count > 0) {
                         speaking = vad.acceptAudio(samples, count) { speechSegment ->
-                            speechChannel.trySend(speechSegment)
+                            val sent = speechChannel.trySend(CapturedSpeech(System.currentTimeMillis(), speechSegment))
+                            if (sent.isFailure) {
+                                app.coordinator.updateTelemetry { it.copy(droppedQueueCount = it.droppedQueueCount + 1) }
+                            }
                         }
                     }
                     val now = System.currentTimeMillis()
@@ -335,9 +373,7 @@ class PrismSubtitleService : LifecycleService() {
                 }
 
                 speechChannel.close()
-                translateChannel.close()
-                asrJob.cancel()
-                mtJob.cancel()
+                inferJob.cancel()
             } catch (_: CancellationException) {
                 // Normal shutdown
             } catch (e: Exception) {

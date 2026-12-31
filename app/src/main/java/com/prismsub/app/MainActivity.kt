@@ -3,6 +3,9 @@ package com.prismsub.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -10,6 +13,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -77,6 +83,8 @@ class MainActivity : ComponentActivity() {
 
     private val app: PrismSubApp by lazy { application as PrismSubApp }
     private var importMessageState = mutableStateOf<String?>(null)
+    private var logExportFeedbackState = mutableStateOf<String?>(null)
+    private var latestSettingsSnapshot: AppSettings = AppSettings()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -119,12 +127,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val logSaveLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                runCatching {
+                    val report = buildCurrentDiagnosticReport()
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(report.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法打开输出文件")
+                }.onSuccess {
+                    logExportFeedbackState.value = "诊断日志已成功保存为 TXT 文件"
+                }.onFailure { err ->
+                    logExportFeedbackState.value = "导出失败：${err.message}"
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         setContent {
             val settings by app.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+            latestSettingsSnapshot = settings
             val telemetry by app.coordinator.telemetry.collectAsState()
             val history by app.coordinator.history.collectAsState()
             val logs by app.coordinator.logs.collectAsState()
@@ -198,6 +226,7 @@ class MainActivity : ComponentActivity() {
                                 StudioTab.SETTINGS -> SettingsScreen(
                                     settings = settings,
                                     logs = logs,
+                                    exportFeedback = logExportFeedbackState.value,
                                     onSetTheme = { mode ->
                                         scope.launch { app.settingsRepository.setThemeMode(mode) }
                                     },
@@ -209,6 +238,16 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onUpdateTuning = { transform ->
                                         scope.launch { app.settingsRepository.updateTuning(transform) }
+                                    },
+                                    onCopyLogs = { copyLogsToClipboard() },
+                                    onShareLogs = { shareLogsViaSheet() },
+                                    onExportLogsFile = {
+                                        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                                        logSaveLauncher.launch("prismsub-log-$stamp.txt")
+                                    },
+                                    onClearLogs = {
+                                        app.coordinator.clearLogs()
+                                        logExportFeedbackState.value = "已清空日志"
                                     },
                                 )
                             }
@@ -309,6 +348,41 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
+        }
+    }
+
+    private fun buildCurrentDiagnosticReport(): String {
+        val am = getSystemService(ActivityManager::class.java)
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        val totalMb = (memInfo.totalMem / (1024L * 1024L)).toInt()
+        val availMb = (memInfo.availMem / (1024L * 1024L)).toInt()
+        val deviceInfo = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}, RAM ${availMb}/${totalMb}MB, app v${BuildConfig.VERSION_NAME})"
+        val s = latestSettingsSnapshot
+        val summary = "asr=${s.selectedAsrId} mt=${s.selectedMtId} src=${s.sourceLanguage.code}->${s.targetLanguage.code} " +
+            "vad=${s.tuning.vadEngine.id}(thr=${s.tuning.vadThreshold},sil=${s.tuning.minSilenceSec},max=${s.tuning.maxSpeechSec}) " +
+            "llama(t=${s.tuning.llamaThreads},ctx=${s.tuning.llamaContextSize},hist=${s.tuning.contextHistoryTurns}) asrT=${s.tuning.asrThreads}"
+        return app.coordinator.buildDiagnosticReport(deviceInfo, summary)
+    }
+
+    private fun copyLogsToClipboard() {
+        val report = buildCurrentDiagnosticReport()
+        val cb = getSystemService(ClipboardManager::class.java)
+        cb.setPrimaryClip(ClipData.newPlainText("PrismSub Diagnostics", report))
+        logExportFeedbackState.value = "已复制完整诊断报告到剪贴板（${report.length} 字符）"
+    }
+
+    private fun shareLogsViaSheet() {
+        val report = buildCurrentDiagnosticReport()
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "PrismSub 诊断日志")
+            putExtra(Intent.EXTRA_TEXT, report)
+        }
+        runCatching {
+            startActivity(Intent.createChooser(share, "分享 PrismSub 诊断日志"))
+        }.onFailure { err ->
+            logExportFeedbackState.value = "打开分享失败：${err.message}"
         }
     }
 }

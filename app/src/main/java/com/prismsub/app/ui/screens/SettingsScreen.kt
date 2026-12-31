@@ -5,16 +5,26 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,14 +48,20 @@ import com.prismsub.app.ui.components.StudioSurface
 import com.prismsub.app.ui.theme.LocalPrismColors
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     logs: List<String>,
+    exportFeedback: String?,
     onSetTheme: (ThemeMode) -> Unit,
     onSetTargetLang: (TargetLanguage) -> Unit,
     onUpdateOverlay: ((OverlayStyleConfig) -> OverlayStyleConfig) -> Unit,
     onUpdateTuning: ((EngineTuningConfig) -> EngineTuningConfig) -> Unit,
+    onCopyLogs: () -> Unit,
+    onShareLogs: () -> Unit,
+    onExportLogsFile: () -> Unit,
+    onClearLogs: () -> Unit,
 ) {
     val colors = LocalPrismColors.current
 
@@ -153,18 +169,18 @@ fun SettingsScreen(
             )
 
             CompactSliderRow(
-                label = "停顿断句时长（越短出字幕越快）",
+                label = "停顿断句时长（越短出字幕越快，推荐 0.32s）",
                 valueText = String.format("%.2f 秒", settings.tuning.minSilenceSec),
                 value = settings.tuning.minSilenceSec,
-                range = 0.25f..1.00f,
+                range = 0.18f..1.00f,
                 onChange = { v -> onUpdateTuning { it.copy(minSilenceSec = v) } },
             )
 
             CompactSliderRow(
-                label = "单句最长强制切分（防长独白积压）",
+                label = "单句最长强制切分（越短越跟手，推荐 4.0s）",
                 valueText = String.format("%.1f 秒", settings.tuning.maxSpeechSec),
                 value = settings.tuning.maxSpeechSec,
-                range = 3.5f..10.0f,
+                range = 2.0f..10.0f,
                 onChange = { v -> onUpdateTuning { it.copy(maxSpeechSec = v) } },
             )
         }
@@ -175,7 +191,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
 
             CompactSliderRow(
-                label = "翻译 CPU 线程数（玄戒 O1 推荐 6）",
+                label = "翻译 CPU 线程数（大核推荐 4，避免抢小核降速）",
                 valueText = "${settings.tuning.llamaThreads} 线程",
                 value = settings.tuning.llamaThreads.toFloat(),
                 range = 2f..8f,
@@ -183,7 +199,7 @@ fun SettingsScreen(
             )
 
             CompactSliderRow(
-                label = "翻译上下文缓存（1536 可为 7B 省约 500MB 内存）",
+                label = "翻译上下文缓存（1280 可为 7B 省约 550MB 内存）",
                 valueText = "${settings.tuning.llamaContextSize} tokens",
                 value = settings.tuning.llamaContextSize.toFloat(),
                 range = 768f..3072f,
@@ -194,7 +210,7 @@ fun SettingsScreen(
             )
 
             CompactSliderRow(
-                label = "上下文连贯参考句数",
+                label = "上下文连贯参考句数（越小延迟越低，推荐 1–2）",
                 valueText = "前 ${settings.tuning.contextHistoryTurns} 句",
                 value = settings.tuning.contextHistoryTurns.toFloat(),
                 range = 0f..5f,
@@ -210,9 +226,42 @@ fun SettingsScreen(
             )
         }
 
-        // Runtime Diagnostic Log
+        // Runtime Diagnostic Log with Copy / Share / Export
         StudioSurface {
-            StudioSectionHeader(title = "运行诊断日志")
+            StudioSectionHeader(title = "运行诊断日志（共 ${logs.size} 条）")
+            Spacer(Modifier.height(10.dp))
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(onClick = onCopyLogs, shape = RoundedCornerShape(10.dp)) {
+                    Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("复制完整报告", fontSize = 12.sp)
+                }
+                FilledTonalButton(onClick = onShareLogs, shape = RoundedCornerShape(10.dp)) {
+                    Icon(Icons.Rounded.Share, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("分享日志", fontSize = 12.sp)
+                }
+                FilledTonalButton(onClick = onExportLogsFile, shape = RoundedCornerShape(10.dp)) {
+                    Icon(Icons.Rounded.SaveAlt, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("保存为 TXT", fontSize = 12.sp)
+                }
+                FilledTonalButton(onClick = onClearLogs, shape = RoundedCornerShape(10.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("清空", fontSize = 12.sp)
+                }
+            }
+
+            if (!exportFeedback.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(exportFeedback, style = MaterialTheme.typography.bodySmall, color = colors.teal)
+            }
+
             Spacer(Modifier.height(10.dp))
             Column(
                 modifier = Modifier
@@ -224,12 +273,12 @@ fun SettingsScreen(
             ) {
                 if (logs.isEmpty()) {
                     Text(
-                        text = "暂无运行日志，启动捕获后会实时记录模型加载与推理状态。",
+                        text = "暂无运行日志，启动捕获后会实时记录模型加载、后端核、每句 ASR/翻译耗时与内存。",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkTertiary,
                     )
                 } else {
-                    logs.take(20).forEach { line ->
+                    logs.take(40).forEach { line ->
                         Text(
                             text = line,
                             fontFamily = FontFamily.Monospace,
