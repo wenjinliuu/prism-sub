@@ -16,7 +16,7 @@ jobs:
     env:
       LLAMA_CPP_TAG: b13852
       SHERPA_ONNX_VERSION: 2.0.4
-      ANDROID_NDK_VERSION: 28.0.13004108
+      ANDROID_NDK_VERSION: 29.0.13113456
       ANDROID_CMAKE_VERSION: 3.31.6
 
     steps:
@@ -29,10 +29,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android SDK, NDK, and CMake
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager \
+          SDKMGR="$(command -v sdkmanager || echo "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "${SDKMGR}" --licenses > /dev/null || true
+          "${SDKMGR}" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;${ANDROID_NDK_VERSION}" \

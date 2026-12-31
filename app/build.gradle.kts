@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "com.prismsub.app"
     compileSdk = 36
-    ndkVersion = "28.0.13004108"
+    ndkVersion = "29.0.13113456"
 
     defaultConfig {
         applicationId = "com.prismsub.app"
