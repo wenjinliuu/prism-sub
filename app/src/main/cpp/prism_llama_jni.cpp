@@ -184,8 +184,6 @@ Java_com_prismsub_app_engine_LlamaBridge_nativeLoadModel(
     unload_locked();
 
     llama_model_params mparams = llama_model_default_params();
-    mparams.use_mmap = true;
-    mparams.use_mlock = false;
 
     LOGI("Loading GGUF model: %s", model_path.c_str());
     g_model = llama_model_load_from_file(model_path.c_str(), mparams);
