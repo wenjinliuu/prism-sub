@@ -160,6 +160,42 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun resetOverlayStyle() {
+        updateOverlay { OverlayStyleConfig() }
+    }
+
+    suspend fun resetVadTuning() {
+        val def = EngineTuningConfig()
+        updateTuning {
+            it.copy(
+                vadEngine = def.vadEngine,
+                vadThreshold = def.vadThreshold,
+                minSilenceSec = def.minSilenceSec,
+                maxSpeechSec = def.maxSpeechSec,
+            )
+        }
+    }
+
+    suspend fun resetInferenceTuning() {
+        val def = EngineTuningConfig()
+        updateTuning {
+            it.copy(
+                llamaThreads = def.llamaThreads,
+                llamaContextSize = def.llamaContextSize,
+                contextHistoryTurns = def.contextHistoryTurns,
+                asrThreads = def.asrThreads,
+            )
+        }
+    }
+
+    suspend fun resetAllPreferences() {
+        resetOverlayStyle()
+        updateTuning { EngineTuningConfig() }
+        setSourceLanguage(SourceLanguage.AUTO)
+        setTargetLanguage(TargetLanguage.ZH_CN)
+        setThemeMode(ThemeMode.SYSTEM)
+    }
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.prismDataStore.edit(block)
     }

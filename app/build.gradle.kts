@@ -13,8 +13,8 @@ android {
         applicationId = "com.prismsub.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -39,6 +39,19 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("PRISMSUB_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("PRISMSUB_STORE_PASS")
+                keyAlias = System.getenv("PRISMSUB_KEY_ALIAS")
+                keyPassword = System.getenv("PRISMSUB_KEY_PASS")
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -49,8 +62,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Sign with debug key when no release keystore is configured so CI APKs install directly.
-            signingConfig = signingConfigs.getByName("debug")
+            val ksPath = System.getenv("PRISMSUB_KEYSTORE_PATH")
+            signingConfig = if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

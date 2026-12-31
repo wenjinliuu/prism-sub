@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.FilledTonalButton
@@ -58,6 +59,10 @@ fun SettingsScreen(
     onSetTargetLang: (TargetLanguage) -> Unit,
     onUpdateOverlay: ((OverlayStyleConfig) -> OverlayStyleConfig) -> Unit,
     onUpdateTuning: ((EngineTuningConfig) -> EngineTuningConfig) -> Unit,
+    onResetOverlay: () -> Unit,
+    onResetVad: () -> Unit,
+    onResetInference: () -> Unit,
+    onResetAll: () -> Unit,
     onCopyLogs: () -> Unit,
     onShareLogs: () -> Unit,
     onExportLogsFile: () -> Unit,
@@ -74,7 +79,19 @@ fun SettingsScreen(
     ) {
         // Appearance & Target Language
         StudioSurface {
-            StudioSectionHeader(title = "外观与目标语言")
+            StudioSectionHeader(
+                title = "外观与目标语言",
+                trailing = {
+                    FilledTonalButton(
+                        onClick = onResetAll,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("全部恢复默认", fontSize = 12.sp)
+                    }
+                },
+            )
             Spacer(Modifier.height(12.dp))
             Text("界面主题", style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
             Spacer(Modifier.height(6.dp))
@@ -108,14 +125,12 @@ fun SettingsScreen(
                 title = "悬浮窗细节",
                 trailing = {
                     FilledTonalButton(
-                        onClick = {
-                            onUpdateOverlay {
-                                it.copy(locked = false, posXFraction = 0.5f, posYFraction = 0.84f, widthFraction = 0.72f)
-                            }
-                        },
+                        onClick = onResetOverlay,
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Text("重置位置并解锁", fontSize = 12.sp)
+                        Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("恢复默认", fontSize = 12.sp)
                     }
                 },
             )
@@ -147,7 +162,19 @@ fun SettingsScreen(
 
         // VAD & Anti-Hallucination
         StudioSurface {
-            StudioSectionHeader(title = "人声检测与断句（防背景音幻觉）")
+            StudioSectionHeader(
+                title = "人声检测与断句（防背景音幻觉）",
+                trailing = {
+                    FilledTonalButton(
+                        onClick = onResetVad,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("恢复默认", fontSize = 12.sp)
+                    }
+                },
+            )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VadEngineType.entries.forEach { engine ->
@@ -187,7 +214,19 @@ fun SettingsScreen(
 
         // Inference Engine Tuning
         StudioSurface {
-            StudioSectionHeader(title = "端侧推理与 12GB 内存调优（下次启动生效）")
+            StudioSectionHeader(
+                title = "端侧推理与 12GB 内存调优（下次启动生效）",
+                trailing = {
+                    FilledTonalButton(
+                        onClick = onResetInference,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("恢复默认", fontSize = 12.sp)
+                    }
+                },
+            )
             Spacer(Modifier.height(12.dp))
 
             CompactSliderRow(

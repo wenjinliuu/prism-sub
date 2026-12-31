@@ -65,14 +65,30 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/.cxx
-          key: cxx-build-${{ env.LLAMA_CPP_TAG }}-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('app/src/main/cpp/**', 'app/build.gradle.kts') }}
+          key: cxx-build-${{ env.LLAMA_CPP_TAG }}-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('app/src/main/cpp/**') }}
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.13
 
+      - name: Decode permanent signing keystore
+        env:
+          PRISMSUB_KEYSTORE_B64: ${{ secrets.PRISMSUB_KEYSTORE_B64 }}
+        run: |
+          if [ -n "${PRISMSUB_KEYSTORE_B64:-}" ]; then
+            echo "${PRISMSUB_KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/prismsub.p12"
+            echo "PRISMSUB_KEYSTORE_PATH=${RUNNER_TEMP}/prismsub.p12" >> "$GITHUB_ENV"
+            echo "Permanent release keystore decoded."
+          else
+            echo "No release keystore secret found; falling back to debug keystore."
+          fi
+
       - name: Build ARM64 Release APK
+        env:
+          PRISMSUB_STORE_PASS: ${{ secrets.PRISMSUB_STORE_PASS }}
+          PRISMSUB_KEY_ALIAS: ${{ secrets.PRISMSUB_KEY_ALIAS }}
+          PRISMSUB_KEY_PASS: ${{ secrets.PRISMSUB_KEY_PASS }}
         run: |
           gradle assembleRelease --stacktrace
 

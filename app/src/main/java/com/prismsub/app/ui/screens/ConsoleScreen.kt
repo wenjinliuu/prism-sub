@@ -81,6 +81,7 @@ fun ConsoleScreen(
     onApplyPreset: (ScenePreset) -> Unit,
     onSelectSourceLang: (SourceLanguage) -> Unit,
     onUpdateOverlay: ((com.prismsub.app.model.OverlayStyleConfig) -> com.prismsub.app.model.OverlayStyleConfig) -> Unit,
+    onResetOverlay: () -> Unit,
     onOpenModelsTab: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestBatteryIgnore: () -> Unit,
@@ -138,6 +139,7 @@ fun ConsoleScreen(
                         telemetry = telemetry,
                         onSelectSourceLang = onSelectSourceLang,
                         onUpdateOverlay = onUpdateOverlay,
+                        onResetOverlay = onResetOverlay,
                     )
                     Spacer(Modifier.height(12.dp))
                 }
@@ -164,6 +166,7 @@ fun ConsoleScreen(
                     telemetry = telemetry,
                     onSelectSourceLang = onSelectSourceLang,
                     onUpdateOverlay = onUpdateOverlay,
+                    onResetOverlay = onResetOverlay,
                 )
                 RamAndPresetCard(
                     settings = settings,
@@ -459,6 +462,7 @@ private fun OverlaySandboxCard(
     telemetry: PipelineTelemetry,
     onSelectSourceLang: (SourceLanguage) -> Unit,
     onUpdateOverlay: ((com.prismsub.app.model.OverlayStyleConfig) -> com.prismsub.app.model.OverlayStyleConfig) -> Unit,
+    onResetOverlay: () -> Unit,
 ) {
     val colors = LocalPrismColors.current
     val sampleCue = remember(settings.sourceLanguage) {
@@ -480,11 +484,12 @@ private fun OverlaySandboxCard(
         StudioSectionHeader(
             title = "悬浮窗交互预览",
             trailing = {
-                Text(
-                    text = "轻触字幕体验加深与自动淡出",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.inkTertiary,
-                )
+                FilledTonalButton(
+                    onClick = onResetOverlay,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("恢复默认", fontSize = 12.sp)
+                }
             },
         )
 

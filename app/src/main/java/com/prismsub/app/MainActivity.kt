@@ -194,6 +194,9 @@ class MainActivity : ComponentActivity() {
                                     onUpdateOverlay = { transform ->
                                         scope.launch { app.settingsRepository.updateOverlay(transform) }
                                     },
+                                    onResetOverlay = {
+                                        scope.launch { app.settingsRepository.resetOverlayStyle() }
+                                    },
                                     onOpenModelsTab = { activeTab = StudioTab.MODELS },
                                     onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                     onRequestBatteryIgnore = { openBatteryWhitelistSettings() },
@@ -238,6 +241,30 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onUpdateTuning = { transform ->
                                         scope.launch { app.settingsRepository.updateTuning(transform) }
+                                    },
+                                    onResetOverlay = {
+                                        scope.launch {
+                                            app.settingsRepository.resetOverlayStyle()
+                                            logExportFeedbackState.value = "悬浮窗样式与位置已恢复默认"
+                                        }
+                                    },
+                                    onResetVad = {
+                                        scope.launch {
+                                            app.settingsRepository.resetVadTuning()
+                                            logExportFeedbackState.value = "人声检测与断句已恢复默认"
+                                        }
+                                    },
+                                    onResetInference = {
+                                        scope.launch {
+                                            app.settingsRepository.resetInferenceTuning()
+                                            logExportFeedbackState.value = "端侧推理参数已恢复默认"
+                                        }
+                                    },
+                                    onResetAll = {
+                                        scope.launch {
+                                            app.settingsRepository.resetAllPreferences()
+                                            logExportFeedbackState.value = "全部设置已恢复默认（已下载模型不受影响）"
+                                        }
                                     },
                                     onCopyLogs = { copyLogsToClipboard() },
                                     onShareLogs = { shareLogsViaSheet() },
