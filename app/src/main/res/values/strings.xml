@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PrismSub 棱镜字幕</string>
+    <string name="notification_channel_name">实时字幕捕获服务</string>
+    <string name="notification_channel_desc">保持系统内录与端侧实时翻译悬浮窗稳定运行</string>
+</resources>

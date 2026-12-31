@@ -1,0 +1,3 @@
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class com.prismsub.app.engine.LlamaBridge { *; }
+-keep interface com.prismsub.app.engine.LlamaTokenCallback { *; }

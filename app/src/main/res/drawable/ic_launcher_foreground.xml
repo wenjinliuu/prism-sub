@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle incoming light ray -->
+    <path
+        android:pathData="M18,56 L44,50"
+        android:strokeWidth="3.5"
+        android:strokeColor="#E2E8F0"
+        android:strokeLineCap="round" />
+    <!-- Refracted subtitle rays -->
+    <path
+        android:pathData="M64,48 L90,41"
+        android:strokeWidth="3.2"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M66,54 L90,54"
+        android:strokeWidth="3.2"
+        android:strokeColor="#2DD4BF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M64,60 L86,67"
+        android:strokeWidth="3.2"
+        android:strokeColor="#818CF8"
+        android:strokeLineCap="round" />
+    <!-- Translucent glass prism triangle -->
+    <path
+        android:fillColor="#33FFFFFF"
+        android:pathData="M54,24 L76,74 L32,74 Z"
+        android:strokeWidth="3"
+        android:strokeColor="#F8FAFC"
+        android:strokeLineJoin="round" />
+    <!-- Inner specular highlight -->
+    <path
+        android:pathData="M54,32 L40,67"
+        android:strokeWidth="1.8"
+        android:strokeColor="#80FFFFFF"
+        android:strokeLineCap="round" />
+</vector>
