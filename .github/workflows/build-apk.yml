@@ -61,6 +61,12 @@ jobs:
           curl -fSL -o app/src/main/assets/vad/ten-vad.onnx \
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/ten-vad.onnx"
 
+      - name: Cache native CMake build outputs
+        uses: actions/cache@v4
+        with:
+          path: app/.cxx
+          key: cxx-build-${{ env.LLAMA_CPP_TAG }}-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('app/src/main/cpp/**', 'app/build.gradle.kts') }}
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
