@@ -92,17 +92,23 @@ jobs:
         run: |
           gradle assembleRelease --stacktrace
 
-      - name: Prepare APK artifact
+      - name: Verify APK signature and prepare versioned artifact
         run: |
+          VERSION_NAME="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          APK_NAME="PrismSub-v${VERSION_NAME}-arm64-v8a.apk"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/PrismSub-arm64-v8a.apk
-          ls -lh dist/PrismSub-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
+          "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/36.0.0/apksigner" verify --verbose --print-certs "dist/${APK_NAME}"
+          ls -lh "dist/${APK_NAME}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PrismSub-arm64-v8a
-          path: dist/PrismSub-arm64-v8a.apk
+          name: ${{ env.APK_NAME }}
+          path: dist/${{ env.APK_NAME }}
 
       - name: Publish rolling prerelease APK
         if: github.ref == 'refs/heads/main'
@@ -113,7 +119,7 @@ jobs:
           gh release delete "${TAG}" --yes 2>/dev/null || true
           git tag -f "${TAG}"
           git push -f origin "${TAG}"
-          gh release create "${TAG}" dist/PrismSub-arm64-v8a.apk \
-            --title "PrismSub Preview (arm64-v8a)" \
-            --notes "Automated arm64-v8a build from commit ${{ github.sha }} (Qwen3-ASR-0.6B + Hy-MT3-7B / 1.8B / GalTransl-v4-4B / TranslateGemma-4B)." \
+          gh release create "${TAG}" "dist/${APK_NAME}" \
+            --title "PrismSub v${VERSION_NAME} (arm64-v8a)" \
+            --notes "Automated arm64-v8a build **v${VERSION_NAME}** from commit ${{ github.sha }} (verified v1+v2+v3 signature)." \
             --prerelease
