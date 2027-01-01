@@ -83,11 +83,11 @@ class SettingsRepository(private val context: Context) {
             tuning = EngineTuningConfig(
                 vadEngine = VadEngineType.fromId(p[Keys.VAD_ENGINE]),
                 vadThreshold = p[Keys.VAD_THRESHOLD] ?: 0.52f,
-                minSilenceSec = p[Keys.MIN_SILENCE] ?: 0.32f,
-                maxSpeechSec = p[Keys.MAX_SPEECH] ?: 4.0f,
+                minSilenceSec = p[Keys.MIN_SILENCE] ?: 0.30f,
+                maxSpeechSec = p[Keys.MAX_SPEECH] ?: 3.2f,
                 llamaThreads = p[Keys.LLAMA_THREADS] ?: 4,
-                llamaContextSize = p[Keys.LLAMA_CTX] ?: 1280,
-                contextHistoryTurns = p[Keys.CONTEXT_TURNS] ?: 2,
+                llamaContextSize = p[Keys.LLAMA_CTX] ?: 1024,
+                contextHistoryTurns = p[Keys.CONTEXT_TURNS] ?: 1,
                 asrThreads = p[Keys.ASR_THREADS] ?: 4,
             ),
         )
@@ -141,11 +141,11 @@ class SettingsRepository(private val context: Context) {
             val current = EngineTuningConfig(
                 vadEngine = VadEngineType.fromId(p[Keys.VAD_ENGINE]),
                 vadThreshold = p[Keys.VAD_THRESHOLD] ?: 0.52f,
-                minSilenceSec = p[Keys.MIN_SILENCE] ?: 0.32f,
-                maxSpeechSec = p[Keys.MAX_SPEECH] ?: 4.0f,
+                minSilenceSec = p[Keys.MIN_SILENCE] ?: 0.30f,
+                maxSpeechSec = p[Keys.MAX_SPEECH] ?: 3.2f,
                 llamaThreads = p[Keys.LLAMA_THREADS] ?: 4,
-                llamaContextSize = p[Keys.LLAMA_CTX] ?: 1280,
-                contextHistoryTurns = p[Keys.CONTEXT_TURNS] ?: 2,
+                llamaContextSize = p[Keys.LLAMA_CTX] ?: 1024,
+                contextHistoryTurns = p[Keys.CONTEXT_TURNS] ?: 1,
                 asrThreads = p[Keys.ASR_THREADS] ?: 4,
             )
             val next = transform(current)

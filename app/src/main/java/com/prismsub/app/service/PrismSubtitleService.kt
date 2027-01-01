@@ -265,7 +265,7 @@ class PrismSubtitleService : LifecycleService() {
                         }
 
                         val segSec = item.samples.size / 16000f
-                        val (text, asrMs) = asr.transcribe(item.samples)
+                        val (text, asrMs) = asr.transcribe(item.samples, sourceLangHint = activeSettings.sourceLanguage)
                         if (text.isBlank()) {
                             app.coordinator.log(String.format("VAD=%.1fs ASR=%dms -> (静音/过滤)", segSec, asrMs))
                             continue

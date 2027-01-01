@@ -30,7 +30,11 @@ class AsrEngine {
         loadedSpec = spec
     }
 
-    fun transcribe(samples: FloatArray, sampleRate: Int = 16000): Pair<String, Long> {
+    fun transcribe(
+        samples: FloatArray,
+        sampleRate: Int = 16000,
+        sourceLangHint: SourceLanguage = SourceLanguage.AUTO,
+    ): Pair<String, Long> {
         val rec = recognizer ?: return "" to 0L
         val t0 = System.currentTimeMillis()
         val stream = rec.createStream()
@@ -42,7 +46,7 @@ class AsrEngine {
             stream.release()
         }
         val elapsed = System.currentTimeMillis() - t0
-        val cleaned = sanitizeAsrText(rawText)
+        val cleaned = sanitizeAsrText(rawText, sourceLangHint)
         return cleaned to elapsed
     }
 
@@ -175,7 +179,7 @@ class AsrEngine {
         }
     }
 
-    private fun sanitizeAsrText(raw: String): String {
+    private fun sanitizeAsrText(raw: String, sourceLangHint: SourceLanguage): String {
         var text = raw.replace(Regex("<\\|[^|]+\\|>"), "").trim()
         text = text.replace(Regex("\\s+"), " ").trim()
         if (text.length < 2) return ""
@@ -199,6 +203,15 @@ class AsrEngine {
 
         // Reject pure punctuation / symbol noise
         if (!text.any { it.isLetterOrDigit() }) return ""
+
+        // Reject stray 2-4 char Cyrillic noise hallucinations (e.g. "сть") on non-Russian video audio
+        val cyrillicCount = text.count { it in '\u0400'..'\u04FF' }
+        if (cyrillicCount > 0 && text.length <= 5) return ""
+
+        // When user explicitly pins EN, ignore stray 2-3 char CJK noise blips
+        if (sourceLangHint == SourceLanguage.EN && text.length <= 4 && text.none { it in 'A'..'Z' || it in 'a'..'z' }) {
+            return ""
+        }
 
         // Reject single-character or 2-character runaway loops (e.g. ああああああああ)
         val compact = text.replace(" ", "")

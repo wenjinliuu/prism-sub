@@ -196,7 +196,7 @@ fun SettingsScreen(
             )
 
             CompactSliderRow(
-                label = "停顿断句时长（越短出字幕越快，推荐 0.32s）",
+                label = "停顿断句时长（越短出字幕越快，推荐 0.30s）",
                 valueText = String.format("%.2f 秒", settings.tuning.minSilenceSec),
                 value = settings.tuning.minSilenceSec,
                 range = 0.18f..1.00f,
@@ -204,7 +204,7 @@ fun SettingsScreen(
             )
 
             CompactSliderRow(
-                label = "单句最长强制切分（越短越跟手，推荐 4.0s）",
+                label = "单句最长硬切分（连讲不停也会切，推荐 3.2s）",
                 valueText = String.format("%.1f 秒", settings.tuning.maxSpeechSec),
                 value = settings.tuning.maxSpeechSec,
                 range = 2.0f..10.0f,
@@ -230,7 +230,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
 
             CompactSliderRow(
-                label = "翻译 CPU 线程数（大核推荐 4，避免抢小核降速）",
+                label = "翻译生成线程数（4 大核生成 + 6 核预填充）",
                 valueText = "${settings.tuning.llamaThreads} 线程",
                 value = settings.tuning.llamaThreads.toFloat(),
                 range = 2f..8f,
@@ -238,7 +238,7 @@ fun SettingsScreen(
             )
 
             CompactSliderRow(
-                label = "翻译上下文缓存（1280 可为 7B 省约 550MB 内存）",
+                label = "翻译上下文缓存（默认 1024，省内存低延迟）",
                 valueText = "${settings.tuning.llamaContextSize} tokens",
                 value = settings.tuning.llamaContextSize.toFloat(),
                 range = 768f..3072f,
@@ -249,7 +249,7 @@ fun SettingsScreen(
             )
 
             CompactSliderRow(
-                label = "上下文连贯参考句数（越小延迟越低，推荐 1–2）",
+                label = "上下文连贯参考句数（默认 1 句，防首字拖慢）",
                 valueText = "前 ${settings.tuning.contextHistoryTurns} 句",
                 value = settings.tuning.contextHistoryTurns.toFloat(),
                 range = 0f..5f,

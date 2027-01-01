@@ -193,7 +193,9 @@ Java_com_prismsub_app_engine_LlamaBridge_nativeLoadModel(
     }
 
     const int hw_cpus = std::max(2, static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN)));
-    const int threads = std::max(2, std::min(jNThreads > 0 ? static_cast<int>(jNThreads) : 6, hw_cpus));
+    const int decode_threads = std::max(2, std::min(jNThreads > 0 ? static_cast<int>(jNThreads) : 4, hw_cpus));
+    // Prompt prefill (pp) is compute-bound; using up to 6 perf cores cuts TTFT without hurting decode.
+    const int batch_threads = std::max(decode_threads, std::min(6, hw_cpus - 2));
     const int trained_ctx = llama_model_n_ctx_train(g_model);
     const int target_ctx = std::min(std::max(512, static_cast<int>(jNCtx)), trained_ctx > 0 ? trained_ctx : 2048);
 
@@ -201,12 +203,12 @@ Java_com_prismsub_app_engine_LlamaBridge_nativeLoadModel(
     cparams.n_ctx = target_ctx;
     cparams.n_batch = BATCH_CHUNK;
     cparams.n_ubatch = BATCH_CHUNK;
-    cparams.n_threads = threads;
-    cparams.n_threads_batch = threads;
+    cparams.n_threads = decode_threads;
+    cparams.n_threads_batch = batch_threads;
 
     g_context = llama_init_from_model(g_model, cparams);
     if (!g_context) {
-        LOGE("Failed to create llama_context (n_ctx=%d, threads=%d)", target_ctx, threads);
+        LOGE("Failed to create llama_context (n_ctx=%d, tg_t=%d, pp_t=%d)", target_ctx, decode_threads, batch_threads);
         unload_locked();
         return -3;
     }
@@ -215,8 +217,8 @@ Java_com_prismsub_app_engine_LlamaBridge_nativeLoadModel(
     g_chat_templates = common_chat_templates_init(g_model, "");
     g_loaded_path = model_path;
 
-    LOGI("Model ready: ctx=%d, threads=%d, params=%.2fB",
-         target_ctx, threads, static_cast<double>(llama_model_n_params(g_model)) / 1e9);
+    LOGI("Model ready: ctx=%d, tg_t=%d, pp_t=%d, params=%.2fB",
+         target_ctx, decode_threads, batch_threads, static_cast<double>(llama_model_n_params(g_model)) / 1e9);
     return 0;
 }
 
